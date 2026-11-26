@@ -315,6 +315,51 @@ test("PostgreSQL：API、位置更新與讀取去重整合", {
     assert.equal(await f.count("items"), 1);
   });
 
+  await suite.test("上報回應的 item_status 依未登記、一般、遺失、找回、刪除變化，重送回原快照", async t => {
+    const f = await fixture(t);
+    const status = async (extra = {}, headers = {}) => {
+      f.advance(5000);  // 超過連讀合併時間窗，每次都是新事件
+      const response = await f.request("/api/readings", { method: "POST", body: event(extra), headers });
+      assert.equal(response.status, 200);
+      return response.data.item_status;
+    };
+    assert.equal(await status(), null);
+    const item = await register(f);
+    assert.equal(await status(), "normal");
+    await f.post("/api/items/" + item.id + "/lost", { description: "協尋" });
+    assert.equal(await status({}, { "Idempotency-Key": "boot-s:1" }), "lost");
+    await f.post("/api/items/" + item.id + "/found", {});
+    assert.equal(await status(), "normal");
+    // 重送沿用當初的快照，不重新判斷。
+    assert.equal(await status({}, { "Idempotency-Key": "boot-s:1" }), "lost");
+    await f.post("/api/items/" + item.id + "/lost", {});
+    assert.equal((await f.request("/api/items/" + item.id, { method: "DELETE" })).status, 200);
+    assert.equal(await status(), null);
+    // 其他 MAC 的遺失狀態不影響。
+    assert.equal(await status({ ble_id: "02:00:00:00:00:09" }), null);
+  });
+
+  await suite.test("模擬閘門腳本可上報、重送去重並回報遺失物過閘", async t => {
+    const f = await fixture(t);
+    const { parseOptions, run } = await import("../../../scripts/simulate-gates.mjs");
+    const lost = await register(f, { ble_id: "02:00:00:00:00:01" });
+    await register(f, { ble_id: "02:00:00:00:00:02" });
+    await f.post("/api/items/" + lost.id + "/lost", {});
+    const options = parseOptions(["--url", f.baseUrl + "/api/readings", "--count", "12", "--interval", "0",
+      "--devices", "02:00:00:00:00:01,02:00:00:00:00:02,02:00:00:00:00:03", "--retry-rate", "1", "--seed", "7"]);
+    const lines = [];
+    const stats = await run(options, line => lines.push(line));
+    assert.equal(stats.failed, 0);
+    assert.equal(stats.sent, 24);
+    assert.equal(stats.deduped, 12);
+    assert.ok(stats.lost > 0);
+    assert.equal(await f.count("reading_requests"), 12);
+    assert.ok(lines.some(line => line.includes("遺失中")));
+    assert.ok(lines.some(line => line.includes("未登記")));
+    assert.throws(() => parseOptions(["--devices", "bad"]), /MAC/);
+    assert.throws(() => parseOptions(["--retry-rate", "2"]), /retry-rate/);
+  });
+
   await suite.test("事件識別碼依閘門分開，拒絕空白識別碼，支援瀏覽器預檢", async t => {
     const f = await fixture(t);
     const send = body => f.request("/api/events", { method: "POST", body, headers: { "Idempotency-Key": "boot-c:1" } });

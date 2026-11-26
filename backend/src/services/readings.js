@@ -23,7 +23,8 @@ export class ReadingsService {
         if (prior) {
           if (prior.payload_hash !== fingerprint) throw new HttpError(409, "EVENT_ID_CONFLICT", "同一閘門的事件識別碼不可對應不同內容");
           if (!prior.response_json) throw new HttpError(409, "LEGACY_EVENT_ID", "此識別碼已用於舊版事件，請使用新的事件識別碼");
-          return { ...prior.response_json, duplicate: true, reason: "event_retry" };
+          // 舊版快照沒有 item_status，補 null 讓回應欄位固定。
+          return { item_status: null, ...prior.response_json, duplicate: true, reason: "event_retry" };
         }
       }
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [read.ble_id]);
@@ -38,7 +39,7 @@ export class ReadingsService {
       const row = repeat
         ? (await client.query("UPDATE gates_event SET ble_id=$1,gate_id=$2,location=$3,item_name=$4,rssi=$5,timestamp=$6,last_seen_at=$7,read_count=read_count+1 WHERE id=$8 RETURNING *", [...fields, latest.id])).rows[0]
         : (await client.query("INSERT INTO gates_event (ble_id,gate_id,location,item_name,rssi,timestamp,first_seen_at,last_seen_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7) RETURNING *", fields)).rows[0];
-      const response = { ...internal, id: row.id, item_id: item.id, first_seen_at: row.first_seen_at.toISOString(),
+      const response = { ...internal, id: row.id, item_id: item.id, item_status: item.status, first_seen_at: row.first_seen_at.toISOString(),
         read_count: row.read_count, duplicate: Boolean(repeat), reason: repeat ? "repeat_read" : null };
       if (eventId !== null) await client.query(
         "INSERT INTO reading_requests (gate_id,event_id,payload_hash,reading_id,response_json) VALUES ($1,$2,$3,$4,$5)",
