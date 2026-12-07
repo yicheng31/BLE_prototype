@@ -15,7 +15,17 @@
 | rssi | 整數 -127～20 | 訊號強度 dBm |
 | timestamp | 整數 0～4294967295 | ESP32 開機累計毫秒，可能重設或溢位 |
 
-成功一律 HTTP 200；JSON 包含 `status: "SUCCESS"`、原六欄位及 `id`、`item_id`、`received_at`、`first_seen_at`、`read_count`、`duplicate`、`reason`。MAC 尚未綁定登記物品，或所綁定物品已刪除時，新上報的 `item_id` 為 null。伺服器時間為 ISO 8601。timestamp 不可當成日期或唯一事件 ID。
+成功一律 HTTP 200；JSON 包含 `status: "SUCCESS"`、原六欄位及 `id`、`item_id`、`item_status`、`received_at`、`first_seen_at`、`read_count`、`duplicate`、`reason`。MAC 尚未綁定登記物品，或所綁定物品已刪除時，新上報的 `item_id` 為 null。伺服器時間為 ISO 8601。timestamp 不可當成日期或唯一事件 ID。
+
+`item_status` 讓閘門判斷是否要攔截（例如響蜂鳴器）：
+
+| 值 | 意義 |
+| --- | --- |
+| `"lost"` | 已登記物品，且有未結案的遺失通報 |
+| `"normal"` | 已登記物品，沒有未結案通報 |
+| `null` | MAC 未登記，或所綁定物品已刪除（與 `item_id: null` 同時出現） |
+
+狀態以處理該次上報時為準。帶 `Idempotency-Key` 的重送回原始快照，因此 `item_status` 也是當初的值；此欄位加入前存下的舊快照重送時回 `null`。
 
 收到未登記 MAC 時，只保存未綁定標籤與感應事件，不自動建立物品；`GET /api/items` 不列出未綁定標籤。使用者之後透過 `POST /api/items` 登記同一 MAC，會綁定既有感應歷史，可立即查到最後位置。既有物品保留名稱、ID 與遺失通報，感應時的廣播名稱另存於事件，不覆寫物品名稱。
 已刪除物品的新上報也只更新事件 metadata，不清除物品的刪除標記，不會自動復原。

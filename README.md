@@ -74,6 +74,23 @@ POST /api/readings 接收 gate_id、location、item_name、ble_id、rssi、times
 timestamp 是 ESP32 開機毫秒；畫面以伺服器 received_at 顯示台灣時間。相同 MAC、閘門與位置在預設 3 秒滑動時間窗內合併。
 POST /api/events 也接受同一份 JSON。可選 Idempotency-Key 標頭支援持久化事件去重，重送不增加次數、不更新位置；原韌體未帶標頭時仍只做連讀合併。
 
+回應中的 `item_status` 告訴閘門這件物品目前狀態：`"lost"` 為遺失中、`"normal"` 為一般，未登記或已刪除為 `null`。閘門可依此決定是否攔截，詳見 [API 文件](docs/api.md)。
+
+## 模擬閘門上報
+
+沒有實體 ESP32 時，可用腳本模擬三個閘門、多個 BLE 設備輪流過閘，測試跨閘門位置更新、連讀合併與重送去重：
+
+```powershell
+npm.cmd start
+# 另開一個終端機
+npm.cmd run db:seed
+npm.cmd run simulate
+```
+
+預設使用 `db:seed` 的四個示範 MAC，每秒一筆、共 20 筆，約兩成事件會用同一個 Idempotency-Key 重送。每筆會印出物品狀態（一般／遺失中／未登記）及是否被合併或去重，結束時印出統計。先在網頁把某件物品回報遺失，就能看到「遺失中！」。
+
+常用選項：`--count 0` 不停止、`--interval 3000` 調整間隔、`--devices 54:f8:7e:40:fe:bc` 指定 MAC、`--no-key` 模擬不帶識別碼的原韌體、`--seed 1` 固定序列、`--url` 指向其他主機。完整說明執行 `npm.cmd run simulate -- --help`。
+
 ## 遺失回報與已找到
 
 同一物品只會有一筆有效遺失通報；重複回報沿用原通報。找到物品後可按「已找到」，前端以 `POST /api/items/:id/found`、JSON `{}` 結案，物品恢復一般狀態並離開遺失清單。
